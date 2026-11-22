@@ -1,0 +1,194 @@
+
+```{r}
+library(sf)
+library(terra)
+library(tidyverse)
+library(ggplot2)
+library(arrow)
+```
+
+
+```{r}
+# --------------------------------------------------
+# 1. Load Sierra Nevada section 313H
+# --------------------------------------------------
+
+sierra <- st_read(
+  "data/spatial/S_USA.ECOSYS_ECOMAPSECTIONS_2025.shp"
+) %>%
+  filter(SECTION_CO == "313H") %>%
+  st_make_valid()
+```
+
+```{r}
+# --------------------------------------------------
+# 2. Load 2020 fire perimeters near Sierra Nevada
+# --------------------------------------------------
+
+fire_path <- "data/spatial/NIROPS_2020_2024_R1_R6.shp"
+
+fire_crs <- st_crs(
+  readLines("data/spatial/NIROPS_2020_2024_R1_R6.prj") |>
+    paste(collapse = "")
+)
+
+sierra_fire_crs <- st_transform(sierra, fire_crs)
+
+# Read only perimeters near Sierra Nevada
+fires <- st_read(
+  fire_path,
+  wkt_filter = st_as_text(st_as_sfc(st_bbox(sierra_fire_crs))),
+  quiet = TRUE
+)
+```
+
+```{r}
+# Filter to 2020 and transform
+fires <- fires %>%
+  mutate(DateUTC = as.Date(DateUTC)) %>%
+  filter(format(DateUTC, "%Y") == "2020") %>%
+  st_transform(st_crs(sierra))
+```
+
+```{r}
+# --------------------------------------------------
+# 3. Clip fire perimeters to Sierra Nevada
+# --------------------------------------------------
+
+fires_sierra <- st_intersection(
+  st_make_valid(fires),
+  st_union(sierra)
+)
+
+# Check results
+nrow(fires_sierra)
+range(fires_sierra$DateUTC, na.rm = TRUE)
+```
+
+
+
+
+```{r}
+get_almanac_static <- function(variable,
+                               region = sierra) {
+
+  base <- paste0(
+    "https://data.source.coop/",
+    "wildland-almanac/california/v2026.1/Fire_LCP/"
+  )
+
+  url <- paste0(
+    "/vsicurl/", base,
+    "WildlandAlmanac_CA_Fire_LCP_",
+    variable, ".tif"
+  )
+
+  # Read raster
+  r <- terra::rast(url)
+
+  # Match region CRS
+  region_v <- terra::project(
+    terra::vect(region),
+    terra::crs(r)
+  )
+
+  # Crop and mask to study area
+  r <- terra::crop(r, region_v)
+  r <- terra::mask(r, region_v)
+
+  names(r) <- variable
+
+  return(r)
+}
+```
+
+```{r}
+static_covariates <- c("Elevation")
+
+static_list <- lapply(
+  static_covariates,
+  get_almanac_static
+)
+
+static_stack <- terra::rast(static_list)
+```
+
+
+
+```{r}
+template <- static_stack[["Elevation"]]
+
+fires_v <- fires_sierra %>%
+  mutate(burn_day = as.integer(DateUTC)) %>%
+  filter(!is.na(burn_day)) %>%
+  terra::vect() %>%
+  terra::project(terra::crs(template))
+
+burn_raster <- terra::rasterize(
+  fires_v,
+  template,
+  field = "burn_day",
+  fun = "min",
+  touches = FALSE
+)
+
+names(burn_raster) <- "burn_day"
+```
+
+```{r}
+burned_pixels <- as.data.frame(
+  c(static_stack, burn_raster),
+  xy = TRUE,
+  cells = TRUE,
+  na.rm = FALSE
+) %>%
+  filter(!is.na(burn_day)) %>%
+  mutate(
+    burn_date = as.Date(burn_day, origin = "1970-01-01")
+  )
+```
+
+```{r}
+raws <- st_read("data/spatial/RAWS_Stations.shp") %>%
+  st_transform(terra::crs(template))
+
+names(raws)  # Check station ID column
+```
+
+```{r}
+burned_sf <- st_as_sf(
+  burned_pixels,
+  coords = c("x", "y"),
+  crs = terra::crs(template),
+  remove = FALSE
+)
+
+nearest_idx <- st_nearest_feature(burned_sf, raws)
+
+burned_pixels <- burned_sf %>%
+  mutate(
+    station_id = raws$StationID[nearest_idx],
+    station_distance_km = as.numeric(
+      st_distance(
+        burned_sf,
+        raws[nearest_idx, ],
+        by_element = TRUE
+      )
+    ) / 1000
+  ) %>%
+  st_drop_geometry()
+```
+
+```{r}
+burned_pixels %>%
+  select(cell, x, y, Elevation, burn_date,
+         StationID, station_distance_km) %>%
+  head()
+```
+
+
+
+
+
+
+
