@@ -1,0 +1,311 @@
+
+```{r}
+library(sf)
+library(terra)
+library(tidyverse)
+library(ggplot2)
+library(arrow)
+```
+
+
+
+```{r}
+# SN (section 313H)
+sierra <- st_read("data/spatial/S_USA.ECOSYS_ECOMAPSECTIONS_2025.shp") %>%
+  filter(SECTION_CO == "313H") %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# SN subsections
+sierra_subsecs <- st_read("data/spatial/S_USA.ECOSYS_ECOMAPSUBSECTIONS_2025.shp") %>%
+  filter(SECTION_CO == "313H") %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+
+
+```{r}
+# fire perimeters 
+fires <- st_read("data/spatial/mtbs_perims_DD.shp") %>%
+  mutate(ig_date = as.Date(ig_date)) %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# clip fires to SN boundary
+fires_sierra <- st_intersection(fires, st_union(sierra))
+```
+
+```{r}
+# fires to exclude from analysis
+fires_excluded <- fires_sierra %>%
+        # all fires in the previous 10 water years
+  filter((ig_date >= as.Date("2004-10-01") &
+          ig_date <  as.Date("2014-10-01")) |
+        # prescribed fires in water year 2015
+        (ig_date >= as.Date("2014-10-01") &
+         ig_date <  as.Date("2015-10-01") &
+         incid_type == "Prescribed Fire"))
+```
+
+```{r}
+# focal fires 
+fires_focal <- fires_sierra %>%
+  filter(ig_date >= as.Date("2014-10-01"),
+         ig_date <  as.Date("2015-10-01"),
+         incid_type == "Wildfire")
+```
+
+
+
+```{r}
+# land ownership 
+gdb <- "data/spatial/ownership25_1.gdb"
+
+public_land <- st_read("data/spatial/ownership25_1.gdb", layer = "ownership25_1") %>%
+  filter(Own_Level %in% c("Federal", "State", "City", "County", "Special District")) %>%
+  st_cast("MULTIPOLYGON") %>%
+  st_transform(st_crs(sierra)) %>%
+  st_make_valid() %>%
+  st_intersection(st_union(sierra))
+```
+
+```{r}
+# burn severity 
+get_mtbs <- function(year, region = sierra) {
+
+  r <- terra::rast(paste0("data/spatial/mtbs_CA_", year, ".tif"))
+  region <- terra::project(terra::vect(region), terra::crs(r))
+  r <- terra::mask(terra::crop(r, region), region)
+  names(r) <- paste0("mtbs_", year)
+  r
+  
+}
+
+mtbs_2014 <- get_mtbs(2014)
+mtbs_2015 <- get_mtbs(2015)
+```
+
+
+
+```{r}
+get_almanac_annual <- function(variable, year, region = sierra) {
+
+  # construct URL
+  base <- "https://data.source.coop/wildland-almanac/california/v2026.1/"
+
+  url <- paste0(
+    "/vsicurl/", base, variable, "/",
+    "WildlandAlmanac_CA_", variable, "_", year, ".tif"
+  )
+
+  # load raster and align region CRS
+  r <- terra::rast(url)
+  region <- terra::project(terra::vect(region), terra::crs(r))
+
+  # crop and mask to region
+  r <- terra::mask(terra::crop(r, region), region)
+
+  # name and return raster
+  names(r) <- paste0(variable, "_", year)
+  r
+}
+```
+
+```{r}
+get_almanac_static <- function(variable, region = sierra) {
+
+  # construct URL
+  base <- "https://data.source.coop/wildland-almanac/california/v2026.1/Fire_LCP/"
+
+  url <- paste0(
+    "/vsicurl/", base,
+    "WildlandAlmanac_CA_Fire_LCP_", variable, ".tif"
+  )
+
+  # load raster and align region CRS
+  r <- terra::rast(url)
+  region <- terra::project(terra::vect(region), terra::crs(r))
+
+  # crop and mask to region
+  r <- terra::mask(terra::crop(r, region), region)
+
+  # name and return raster
+  names(r) <- variable
+  r
+}
+```
+
+```{r}
+annual_covariates <- data.frame(
+  variable = c("Carbon_AGB",
+               "Carbon_AGB",
+               "Disturbance_AGB",
+               "Veg_TreeFrac",
+               "Vulner_TreeDieoff_ObservedPrecip"),
+  year = c(2014, 2015, 2015, 2014, 2014)
+)
+
+annual_list <- lapply(seq_len(nrow(annual_covariates)), function(i) {
+  
+  get_almanac_annual(variable = annual_covariates$variable[i],
+                     year = annual_covariates$year[i])
+  
+})
+
+annual_stack <- terra::rast(annual_list)
+```
+
+```{r}
+static_covariates <- c("Elevation", "Slope", "Aspect")
+
+static_list <- lapply(
+  static_covariates,
+  get_almanac_static
+)
+
+static_stack <- terra::rast(static_list)
+```
+
+```{r}
+almanac_stack <- c(annual_stack, static_stack)
+names(almanac_stack)
+```
+
+
+
+```{r}
+template <- almanac_stack[[1]]
+
+rasterize_layer <- function(x, field = 1, background = 0) {
+
+  x <- terra::project(terra::vect(x), terra::crs(template))
+
+  terra::rasterize(
+    x, template,
+    field = field,
+    background = background
+  )
+  
+}
+```
+
+```{r}
+# historical burns and prescribed fires
+excluded <- rasterize_layer(fires_excluded)
+names(excluded) <- "excluded"
+
+# focal wildfire perimeters
+focal <- rasterize_layer(fires_focal)
+names(focal) <- "focal"
+
+# ecological subsection
+subsection <- rasterize_layer(
+  sierra_subsecs,
+  field = "SUBSECTION",
+  background = NA
+)
+names(subsection) <- "subsection"
+
+# public land ownership
+public <- rasterize_layer(public_land)
+names(public) <- "public_land"
+```
+
+```{r}
+# retain valid MTBS severity classes
+severity <- terra::ifel(mtbs_2015 %in% 1:5, mtbs_2015, NA)
+
+# align to Almanac grid using modal resampling
+severity <- terra::project(severity, template, method = "mode")
+
+# restrict severity to focal wildfire perimeters
+severity <- terra::mask(
+  severity,
+  rasterize_layer(fires_focal, background = NA)
+)
+
+names(severity) <- "severity"
+```
+
+```{r}
+analysis_stack <- c(
+  almanac_stack,
+  excluded,
+  focal,
+  subsection,
+  public,
+  severity
+)
+
+analysis_stack <- terra::mask(analysis_stack, template)
+```
+
+```{r}
+set.seed(22)
+
+# sampling intervals
+k_treatment <- 20  # 600 m
+k_control   <- 40  # 1200 m
+
+# systematic sampling function
+sample_grid <- function(k) {
+
+  # random starting row and column
+  rows <- seq(sample.int(k, 1), nrow(analysis_stack), by = k)
+  cols <- seq(sample.int(k, 1), ncol(analysis_stack), by = k)
+
+  # identify sampled cells
+  cells <- terra::cellFromRowColCombine(analysis_stack, rows, cols)
+
+  # extract all variables at sampled cells
+  terra::extract(analysis_stack, cells, xy = TRUE) %>%
+    mutate(cell = cells) %>%
+    filter(!is.na(subsection))
+  
+}
+
+# sample treated and control pixels separately
+treatment_df <- sample_grid(k_treatment) %>%
+  filter(focal == 1)
+
+control_df <- sample_grid(k_control) %>%
+  filter(focal == 0)
+
+analysis_df <- bind_rows(treatment_df, control_df)
+```
+
+```{r}
+matching_df <- analysis_df %>%
+  filter(Veg_TreeFrac_2014 > 2500,
+         Veg_TreeFrac_2014 <= 10000,
+         excluded == 0,
+         focal == 0 | (focal == 1 & severity %in% 2:4)) %>%
+  mutate(cos_aspect = if_else(Aspect == -1, 0, cos(Aspect*pi/180)),
+         agb_disturbance = Disturbance_AGB_2015/10,
+         severity = factor(severity,
+                           levels = c(2, 3, 4),
+                           labels = c("low", "mod", "high")),
+         public_land = factor(public_land),
+         treatment = as.integer(focal)) %>%
+  rename(elevation = Elevation,
+         slope = Slope,
+         agb_pre = Carbon_AGB_2014,
+         agb_post = Carbon_AGB_2015,
+         drought_exposure = Vulner_TreeDieoff_ObservedPrecip_2014) %>%
+  select(cell, x, y, treatment, subsection, public_land, severity, slope, cos_aspect, elevation, drought_exposure, agb_pre, agb_post, agb_disturbance)
+```
+
+```{r}
+matching_df %>%
+  count(treatment, subsection)
+```
+
+```{r}
+saveRDS(matching_df, "data/prepped_df.rds")
+```
+
