@@ -1,0 +1,171 @@
+
+```{r}
+library(tidyverse)
+library(MatchIt)
+```
+
+```{r}
+set.seed(22)
+
+matching_df <- readRDS("data/prepped_df.rds")
+head(matching_df)
+```
+
+```{r}
+ps_formula <- treatment ~ slope + cos_aspect +
+  elevation + public_land + drought_exposure + 
+  ndvi + tc1 + tc2 + tc3
+
+ps_model <- glm(ps_formula, data = matching_df, family = binomial())
+
+matching_df <- matching_df %>%
+  mutate(ps = predict(ps_model, type = "response"))
+```
+
+```{r}
+rownames(matching_df) <- as.character(matching_df$cell)
+
+treated <- matching_df %>% filter(treatment == 1)
+control <- matching_df %>% filter(treatment == 0)
+```
+
+```{r}
+# propensity score matching
+ps_dist <- abs(outer(treated$ps, control$ps, "-"))
+
+# spatial matching 
+euclid_dist <- sqrt(outer(treated$x, control$x, "-")^2 + outer(treated$y, control$y, "-")^2)
+spatial_dist <- (euclid_dist - min(euclid_dist))/(max(euclid_dist) - min(euclid_dist))
+
+# distance-adjusted propensity score matching
+w <- 0.5
+daps_dist <- w*ps_dist + (1 - w)*spatial_dist
+```
+
+```{r}
+ids <- list(as.character(treated$cell), as.character(control$cell))
+
+dimnames(ps_dist) <- ids
+dimnames(spatial_dist) <- ids
+dimnames(daps_dist) <- ids
+```
+
+```{r}
+run_matching <- function(distance, exact = NULL) {
+  
+  matchit(formula = ps_formula,
+          data = matching_df,
+          method = "nearest",
+          distance = distance,
+          estimand = "ATT",
+          replace = FALSE,
+          ratio = 1,
+          m.order = "closest",
+          exact = exact)
+  
+}
+```
+
+```{r}
+psm <- run_matching(ps_dist)
+sm <- run_matching(spatial_dist)
+dapsm <- run_matching(daps_dist) #exact = ~ subsection
+```
+
+```{r}
+matches <- list(
+  PSM = psm,
+  SM = sm,
+  DAPSM = dapsm
+)
+
+matched_df <- map_dfr(
+  matches,
+  ~ match.data(.x),
+  .id = "method"
+)
+```
+
+```{r}
+matched_pairs <- matched_df %>%
+  group_by(method, subclass) %>%
+  summarise(
+    severity = severity[treatment == 1],
+    agb_burned = agb_post[treatment == 1],
+    agb_control = agb_post[treatment == 0],
+    .groups = "drop"
+  ) %>%
+  mutate(difference = agb_burned - agb_control)
+```
+
+
+```{r}
+att_overall <- matched_pairs %>%
+  group_by(method) %>%
+  summarise(
+    n_pairs = n(),
+    tau = mean(difference),
+    se = sd(difference) / sqrt(n_pairs),
+    .groups = "drop"
+  )
+
+att_overall
+```
+
+```{r}
+prepost_overall <- matching_df %>%
+  filter(treatment == 1) %>%
+  mutate(change = agb_post - agb_pre) %>%
+  summarise(
+    n_treated = n(),
+    tau = mean(change),
+    se = sd(change) / sqrt(n_treated),
+    .groups = "drop"
+  ) %>%
+  mutate(method = "PrePost")
+
+prepost_overall
+```
+
+```{r}
+
+control_change <- matching_df %>%
+  filter(treatment == 0) %>%
+  mutate(change = agb_post - agb_pre) %>%
+  summarise(
+    n_control = n(),
+    mean_change = mean(change),
+    var_change = var(change)
+  )
+
+did_overall <- matching_df %>%
+  filter(treatment == 1) %>%
+  mutate(change = agb_post - agb_pre) %>%
+  summarise(
+    n_treated = n(),
+    tau = mean(change) - control_change$mean_change,
+    se = sqrt(
+      var(change) / n_treated +
+      control_change$var_change / control_change$n_control
+    )
+  ) %>%
+  mutate(method = "DiD")
+
+did_overall
+
+
+```
+
+```{r}
+almanac_overall <- matching_df %>%
+  filter(treatment == 1) %>%
+  summarise(
+    n_treated = n(),
+    tau = -mean(agb_disturbance),
+    se = sd(agb_disturbance) / sqrt(n_treated),
+    .groups = "drop"
+  ) %>%
+  mutate(method = "Almanac")
+
+almanac_overall
+```

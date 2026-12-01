@@ -5,6 +5,7 @@ library(terra)
 library(tidyverse)
 library(ggplot2)
 library(arrow)
+library(rsi)
 ```
 
 
@@ -49,7 +50,10 @@ fires_excluded <- fires_sierra %>%
         # prescribed fires in water year 2015
         (ig_date >= as.Date("2014-10-01") &
          ig_date <  as.Date("2015-10-01") &
-         incid_type == "Prescribed Fire"))
+         incid_type == "Prescribed Fire") |
+        # all fires in water year 2016
+        (ig_date >= as.Date("2015-10-01") &
+         ig_date <  as.Date("2016-10-01")))
 ```
 
 ```{r}
@@ -147,7 +151,7 @@ annual_covariates <- data.frame(
                "Disturbance_AGB",
                "Veg_TreeFrac",
                "Vulner_TreeDieoff_ObservedPrecip"),
-  year = c(2014, 2015, 2015, 2014, 2014)
+  year = c(2014, 2016, 2015, 2014, 2014)
 )
 
 annual_list <- lapply(seq_len(nrow(annual_covariates)), function(i) {
@@ -173,14 +177,59 @@ static_stack <- terra::rast(static_list)
 
 ```{r}
 almanac_stack <- c(annual_stack, static_stack)
-names(almanac_stack)
+template <- almanac_stack[[1]]
 ```
 
 
 
 ```{r}
-template <- almanac_stack[[1]]
+# landsat 8 July 2014 composite
+landsat <- terra::rast("data/spatial/landsat_2014_90m.tif")
 
+# spectral bands
+b   <- landsat[["B"]]
+g   <- landsat[["G"]]
+r   <- landsat[["R"]]
+nir <- landsat[["N"]]
+s1  <- landsat[["S1"]]
+s2  <- landsat[["S2"]]
+
+# NDVI
+ndvi <- (nir - r)/(nir + r)
+
+# tasseled cap brightness
+tc1 <- 0.3690*b + 0.4271*g + 0.4689*r +
+       0.5073*nir + 0.3824*s1 + 0.2406*s2
+
+# tasseled cap greenness
+tc2 <- -0.2870*b - 0.2685*g - 0.4087*r +
+        0.8145*nir + 0.0637*s1 - 0.1052*s2
+
+# tasseled cap wetness
+tc3 <- 0.0382*b + 0.2137*g + 0.3536*r +
+       0.2270*nir - 0.6108*s1 - 0.6351*s2
+
+# combine spectral indices
+landsat_stack <- c(ndvi, tc1, tc2, tc3)
+
+names(landsat_stack) <- c("NDVI_2014", "TC1_2014", "TC2_2014", "TC3_2014")
+```
+
+```{r}
+# align Landsat indices to Almanac grid
+landsat_stack <- terra::resample(
+  landsat_stack,
+  template,
+  method = "bilinear"
+)
+
+# restrict to study area
+landsat_stack <- terra::mask(landsat_stack, template)
+```
+
+
+
+```{r}
 rasterize_layer <- function(x, field = 1, background = 0) {
 
   x <- terra::project(terra::vect(x), terra::crs(template))
@@ -235,6 +284,7 @@ names(severity) <- "severity"
 ```{r}
 analysis_stack <- c(
   almanac_stack,
+  landsat_stack,
   excluded,
   focal,
   subsection,
@@ -295,17 +345,59 @@ matching_df <- analysis_df %>%
   rename(elevation = Elevation,
          slope = Slope,
          agb_pre = Carbon_AGB_2014,
-         agb_post = Carbon_AGB_2015,
-         drought_exposure = Vulner_TreeDieoff_ObservedPrecip_2014) %>%
-  select(cell, x, y, treatment, subsection, public_land, severity, slope, cos_aspect, elevation, drought_exposure, agb_pre, agb_post, agb_disturbance)
-```
-
-```{r}
-matching_df %>%
-  count(treatment, subsection)
+         agb_post = Carbon_AGB_2016,
+         drought_exposure = Vulner_TreeDieoff_ObservedPrecip_2014,
+         ndvi = NDVI_2014,
+         tc1 = TC1_2014,
+         tc2 = TC2_2014,
+         tc3 = TC3_2014) %>%
+  select(cell, x, y, treatment, subsection, public_land, severity, slope, cos_aspect, elevation, drought_exposure, 
+         agb_pre, agb_post, agb_disturbance, ndvi, tc1, tc2, tc3) %>%
+  filter(if_all(c(ndvi, tc1, tc2, tc3), is.finite))
 ```
 
 ```{r}
 saveRDS(matching_df, "data/prepped_df.rds")
+```
+
+
+
+Code used to get the landsat data (not needed anymore): 
+
+```{r}
+library(future)
+library(progressr)
+```
+
+```{r}
+# Parallel processing
+plan(multisession, workers = 4)
+
+# Progress reporting
+handlers("txtprogressbar")
+options(progressr.enable = TRUE)
+
+# Landsat 8 summer 2014
+landsat <- with_progress({
+  terra::rast(
+    rsi::get_landsat_imagery(
+      aoi = sierra %>% st_transform(5070),
+      start_date = "2014-07-01",
+      end_date = "2014-07-31",
+      platforms = "landsat-8",
+      pixel_x_size = 90,
+      pixel_y_size = 90,
+      asset_names = rsi::landsat_band_mapping$planetary_computer_v1[
+        c("blue", "green", "red", "nir08", "swir16", "swir22")
+      ],
+      rescale_bands = TRUE,
+      composite_function = "median",
+      output_filename = "data/spatial/landsat_2014_90m.tif"
+    )
+  )
+})
+
+# Release parallel workers
+plan(sequential)
 ```
 
