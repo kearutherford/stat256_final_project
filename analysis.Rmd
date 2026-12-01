@@ -12,8 +12,8 @@ head(matching_df)
 ```
 
 ```{r}
-ps_formula <- treatment ~ slope + cos_aspect +
-  elevation + public_land + drought_exposure + 
+ps_formula <- treatment ~ slope + cos_aspect + elevation + 
+  public_land + drought_exposure + 
   ndvi + tc1 + tc2 + tc3
 
 ps_model <- glm(ps_formula, data = matching_df, family = binomial())
@@ -69,14 +69,21 @@ run_matching <- function(distance, exact = NULL) {
 ```{r}
 psm <- run_matching(ps_dist)
 sm <- run_matching(spatial_dist)
-dapsm <- run_matching(daps_dist) #exact = ~ subsection
+dapsm <- run_matching(daps_dist)
+
+psm_eco <- run_matching(ps_dist, exact = ~ subsection)
+sm_eco <- run_matching(spatial_dist, exact = ~ subsection)
+dapsm_eco <- run_matching(daps_dist, exact = ~ subsection)
 ```
 
 ```{r}
 matches <- list(
   PSM = psm,
   SM = sm,
-  DAPSM = dapsm
+  DAPSM = dapsm,
+  PSM_ECO = psm_eco,
+  SM_ECO = sm_eco,
+  DAPSM_ECO = dapsm_eco
 )
 
 matched_df <- map_dfr(
@@ -89,83 +96,45 @@ matched_df <- map_dfr(
 ```{r}
 matched_pairs <- matched_df %>%
   group_by(method, subclass) %>%
-  summarise(
-    severity = severity[treatment == 1],
-    agb_burned = agb_post[treatment == 1],
-    agb_control = agb_post[treatment == 0],
-    .groups = "drop"
-  ) %>%
-  mutate(difference = agb_burned - agb_control)
+  summarise(agb_burned = agb_post[treatment == 1],
+            agb_control = agb_post[treatment == 0],
+            .groups = "drop") %>%
+  mutate(agb_diff = agb_burned - agb_control)
 ```
 
-
 ```{r}
-att_overall <- matched_pairs %>%
+att <- matched_pairs %>%
   group_by(method) %>%
-  summarise(
-    n_pairs = n(),
-    tau = mean(difference),
-    se = sd(difference) / sqrt(n_pairs),
-    .groups = "drop"
-  )
+  summarise(n_pairs = n(),
+            tau = mean(agb_diff),
+            se = sd(agb_diff)/sqrt(n_pairs),
+            .groups = "drop")
 
-att_overall
+att
 ```
 
 ```{r}
-prepost_overall <- matching_df %>%
+prepost <- matching_df %>%
   filter(treatment == 1) %>%
   mutate(change = agb_post - agb_pre) %>%
-  summarise(
-    n_treated = n(),
-    tau = mean(change),
-    se = sd(change) / sqrt(n_treated),
-    .groups = "drop"
-  ) %>%
+  summarise(n_treated = n(),
+            tau = mean(change),
+            se = sd(change)/sqrt(n_treated),
+            .groups = "drop") %>%
   mutate(method = "PrePost")
 
-prepost_overall
+prepost
 ```
 
 ```{r}
-
-control_change <- matching_df %>%
-  filter(treatment == 0) %>%
+did <- matching_df %>%
   mutate(change = agb_post - agb_pre) %>%
-  summarise(
-    n_control = n(),
-    mean_change = mean(change),
-    var_change = var(change)
-  )
-
-did_overall <- matching_df %>%
-  filter(treatment == 1) %>%
-  mutate(change = agb_post - agb_pre) %>%
-  summarise(
-    n_treated = n(),
-    tau = mean(change) - control_change$mean_change,
-    se = sqrt(
-      var(change) / n_treated +
-      control_change$var_change / control_change$n_control
-    )
-  ) %>%
+  summarise(n_treated = sum(treatment == 1),
+            n_control = sum(treatment == 0),
+            tau = mean(change[treatment == 1]) - mean(change[treatment == 0]),
+            se = sqrt(var(change[treatment == 1])/n_treated + var(change[treatment == 0])/n_control)) %>%
   mutate(method = "DiD")
 
-did_overall
-
-
+did
 ```
 
-```{r}
-almanac_overall <- matching_df %>%
-  filter(treatment == 1) %>%
-  summarise(
-    n_treated = n(),
-    tau = -mean(agb_disturbance),
-    se = sd(agb_disturbance) / sqrt(n_treated),
-    .groups = "drop"
-  ) %>%
-  mutate(method = "Almanac")
-
-almanac_overall
-```
