@@ -1,0 +1,200 @@
+
+```{r}
+library(sf)
+library(terra)
+library(ggplot2)
+library(maptiles)
+library(ggspatial)
+```
+
+
+```{r}
+# SN (section 313H)
+sierra <- st_read("data/spatial/S_USA.ECOSYS_ECOMAPSECTIONS_2025.shp") %>%
+  filter(SECTION_CO == "313H") %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# SN subsections
+sierra_subsecs <- st_read("data/spatial/S_USA.ECOSYS_ECOMAPSUBSECTIONS_2025.shp") %>%
+  filter(SECTION_CO == "313H") %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# fire perimeters 
+fires <- st_read("data/spatial/mtbs_perims_DD.shp") %>%
+  mutate(ig_date = as.Date(ig_date)) %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# clip fires to SN boundary
+fires_sierra <- st_intersection(fires, st_union(sierra))
+```
+
+```{r}
+# fires to exclude from analysis
+fires_excluded <- fires_sierra %>%
+        # all fires in the previous 10 water years
+  filter((ig_date >= as.Date("2004-10-01") &
+          ig_date <  as.Date("2014-10-01")) |
+        # prescribed fires in water year 2015
+        (ig_date >= as.Date("2014-10-01") &
+         ig_date <  as.Date("2015-10-01") &
+         incid_type == "Prescribed Fire") |
+        # all fires in water year 2016
+        (ig_date >= as.Date("2015-10-01") &
+         ig_date <  as.Date("2016-10-01")))
+```
+
+```{r}
+# focal fires 
+fires_focal <- fires_sierra %>%
+  filter(ig_date >= as.Date("2014-10-01"),
+         ig_date <  as.Date("2015-10-01"),
+         incid_type == "Wildfire")
+```
+
+
+
+```{r}
+# Download basemap
+basemap <- maptiles::get_tiles(
+  x = sierra,
+  provider = "Esri.WorldTopoMap",
+  zoom = 9,
+  crop = TRUE,
+  project = TRUE
+)
+
+# Convert basemap to RGB image
+rgb_vals <- terra::values(basemap)
+rgb_vals[is.na(rgb_vals)] <- 255
+
+basemap_img <- as.raster(
+  matrix(
+    rgb(
+      rgb_vals[, 1],
+      rgb_vals[, 2],
+      rgb_vals[, 3],
+      maxColorValue = 255
+    ),
+    nrow = nrow(basemap),
+    ncol = ncol(basemap),
+    byrow = TRUE
+  )
+)
+
+bb <- terra::ext(basemap)
+
+# Create map
+study_map <- ggplot() +
+  annotation_raster(
+    basemap_img,
+    xmin = bb$xmin,
+    xmax = bb$xmax,
+    ymin = bb$ymin,
+    ymax = bb$ymax
+  ) +
+  geom_sf(
+    data = fires_excluded,
+    aes(fill = "Excluded fires"),
+    color = NA,
+    alpha = 0.8
+  ) +
+  geom_sf(
+    data = fires_focal,
+    aes(fill = "2015 wildfires"),
+    color = NA,
+    alpha = 0.9
+  ) +
+  geom_sf(
+    data = sierra_subsecs,
+    fill = NA,
+    color = "grey35",
+    linewidth = 0.25
+  ) +
+  geom_sf(
+    data = st_union(sierra),
+    fill = NA,
+    color = "black",
+    linewidth = 0.6
+  ) +
+  scale_fill_manual(
+    values = c(
+      "2015 wildfires" = "firebrick",
+      "Excluded fires" = "grey50"
+    ),
+    breaks = c("2015 wildfires", "Excluded fires"),
+    name = NULL
+  ) +
+  annotation_north_arrow(
+    location = "bl",
+    which_north = "true",
+    style = north_arrow_fancy_orienteering,
+    height = grid::unit(1, "cm"),
+    width = grid::unit(1, "cm"),
+    pad_x = grid::unit(0.4, "cm"),
+    pad_y = grid::unit(1.2, "cm")
+  ) +
+  annotation_scale(
+    location = "bl",
+    width_hint = 0.25,
+    pad_x = grid::unit(0.4, "cm"),
+    pad_y = grid::unit(0.4, "cm")
+  ) +
+  coord_sf(
+    crs = st_crs(3310),
+    xlim = c(bb$xmin, bb$xmax),
+    ylim = c(bb$ymin, bb$ymax),
+    expand = FALSE
+  ) +
+  theme_void() +
+  theme(
+    legend.position = "inside",
+    legend.position.inside = c(0.97, 0.97),
+    legend.justification = c(1, 1),
+    legend.background = element_rect(
+      fill = scales::alpha("white", 0.85),
+      color = NA
+    ),
+    legend.key = element_blank(),
+    legend.text = element_text(
+      size = 11,
+      color = "black"
+    ),
+    plot.margin = margin(0, 0, 0, 0)
+  )
+
+study_map
+```
+
+```{r}
+# Save with matching aspect ratio
+map_ratio <- (bb$xmax - bb$xmin) /
+             (bb$ymax - bb$ymin)
+
+ggsave(
+  "figs/map.pdf",
+  plot = study_map,
+  width = 6,
+  height = 6 / map_ratio,
+  units = "in",
+  dpi = 300
+)
+```
+
+
+
+
+
+
+
+
+
+

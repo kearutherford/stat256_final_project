@@ -148,10 +148,15 @@ get_almanac_static <- function(variable, region = sierra) {
 annual_covariates <- data.frame(
   variable = c("Carbon_AGB",
                "Carbon_AGB",
+               "Carbon_AGB",
+               "Carbon_AGB",
+               "Carbon_AGB",
+               "Carbon_AGB",
+               "Carbon_AGB",
                "Disturbance_AGB",
                "Veg_TreeFrac",
                "Vulner_TreeDieoff_ObservedPrecip"),
-  year = c(2014, 2016, 2015, 2014, 2014)
+  year = c(2010, 2011, 2012, 2013, 2014, 2015, 2016, 2015, 2014, 2014)
 )
 
 annual_list <- lapply(seq_len(nrow(annual_covariates)), function(i) {
@@ -341,18 +346,19 @@ matching_df <- analysis_df %>%
                            levels = c(2, 3, 4),
                            labels = c("low", "mod", "high")),
          public_land = factor(public_land),
-         treatment = as.integer(focal)) %>%
+         treatment = as.integer(focal),
+          agb_pre = Carbon_AGB_2014,
+         agb_post = Carbon_AGB_2016) %>%
   rename(elevation = Elevation,
          slope = Slope,
-         agb_pre = Carbon_AGB_2014,
-         agb_post = Carbon_AGB_2016,
          drought_exposure = Vulner_TreeDieoff_ObservedPrecip_2014,
          ndvi = NDVI_2014,
          tc1 = TC1_2014,
          tc2 = TC2_2014,
          tc3 = TC3_2014) %>%
   select(cell, x, y, treatment, subsection, public_land, severity, slope, cos_aspect, elevation, drought_exposure, 
-         agb_pre, agb_post, agb_disturbance, ndvi, tc1, tc2, tc3) %>%
+         agb_pre, agb_post, agb_disturbance, ndvi, tc1, tc2, tc3,
+         Carbon_AGB_2010, Carbon_AGB_2011, Carbon_AGB_2012, Carbon_AGB_2013, Carbon_AGB_2014, Carbon_AGB_2015, Carbon_AGB_2016) %>%
   filter(if_all(c(ndvi, tc1, tc2, tc3), is.finite))
 ```
 

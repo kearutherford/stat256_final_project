@@ -3,6 +3,7 @@
 library(tidyverse)
 library(MatchIt)
 library(ggridges)
+library(cobalt)
 ```
 
 ```{r}
@@ -162,39 +163,232 @@ burned_mean <- mean(matching_df$ps[matching_df$treatment == 1])
 ```
 
 ```{r}
-ggplot(ps_ridge_df, aes(x = ps, y = method, fill = group, color = group)) +
+method_colors <- c(
+  "burned" = "firebrick",
+  "unmatched" = "grey40",
+  "PSM" = "#0072B2",
+  "PSM_ECO" = "#0072B2",
+  "SM" = "#D55E00",
+  "SM_ECO" = "#D55E00",
+  "DAPSM" = "#009E73",
+  "DAPSM_ECO" = "#009E73"
+)
+
+ggplot(ps_ridge_df, aes(x = ps, y = method, fill = method, color = method)) +
   geom_vline(xintercept = burned_mean,
              color = "firebrick",
              linetype = "dashed",
              linewidth = 0.6,
-             alpha = 0.5) +
+             alpha = 0.7) +
   geom_density_ridges(scale = 1.3,
                       alpha = 0.5,
-                      linewidth = 0.6,
+                      linewidth = 0.5,
                       bandwidth = bw.nrd0(matching_df$ps),
                       quantile_lines = TRUE,
                       quantile_fun = function(x, ...) mean(x),
                       vline_width = 1.1) +
-  scale_fill_manual(values = c("burned" = "firebrick","unburned" = "steelblue")) +
-    scale_color_manual(values = c("burned" = "firebrick","unburned" = "steelblue")) +
+  scale_fill_manual(values = method_colors) +
+  scale_color_manual(values = method_colors) +
   labs(x = "Estimated propensity score",
        y = NULL) +
   scale_y_discrete(labels = c("burned" = "Burned",
                               "unmatched" = "Unmatched",
-                              "PSM_ECO" = "PSM (subsec)",
-                              "SM_ECO" = "SM (subsec)",
-                              "DAPSM_ECO" = "DAPSM (subsec)")) +
+                              "PSM_ECO" = "PSM-SUB",
+                              "SM_ECO" = "SM-SUB",
+                              "DAPSM_ECO" = "DAPSM-SUB"),
+                   expand = expansion(add = c(0.2, 1.2))) +
+  scale_x_continuous(breaks = seq(0, 0.8, by = 0.1)) +
   theme_ridges() +
   theme(legend.position = "none",
-        panel.grid.major.y = element_blank(),
-        axis.title.x = element_text(hjust = 0.5))
+        #panel.grid.major.y = element_blank(),
+        axis.title.x = element_text(hjust = 0.5),
+        axis.text = element_text(size = 11, color = "black"),
+        axis.title = element_text(size = 13, color = "black"))
+
+ggsave("figs/ps_ridge_plot.pdf", width = 8, height = 5, units = "in")
 ```
 
 
 
+```{r}
+balance_df <- map_dfr(matches,
+  function(m) {
+    bal.tab(m, un = TRUE, stats = "mean.diffs", s.d.denom = "treated", binary = "std")$Balance %>%
+    as.data.frame() %>%
+    rownames_to_column("covariate")
+  },
+  .id = "method") %>%
+  mutate(ASMD_unmatched = abs(Diff.Un), ASMD_matched = abs(Diff.Adj))
+```
+
+```{r}
+covariates <- all.vars(ps_formula)[-1]
+
+balance_plot_df <- bind_rows(
+  balance_df %>%
+    filter(method == "PSM") %>%
+    transmute(covariate, method = "Unmatched", ASMD = ASMD_unmatched),
+  balance_df %>%
+    transmute(covariate, method, ASMD = ASMD_matched)
+  ) %>%
+  filter(covariate %in% covariates) %>%
+  mutate(method = factor(method, levels = c("Unmatched", "PSM", "PSM_ECO", "SM", "SM_ECO", "DAPSM", "DAPSM_ECO")),
+         covariate = factor(covariate, levels = c("tc3", "tc2", "tc1", "ndvi", "elevation", "cos_aspect",
+                                                  "slope", "drought_exposure", "public_land")))
+```
+
+```{r}
+ggplot(balance_plot_df, aes(x = ASMD, y = covariate, color = method, shape = method)) +
+  geom_vline(xintercept = 0.2, linetype = "dashed", color = "grey40", linewidth = 0.8) +
+  geom_point(size = 3, stroke = 1) +
+  scale_color_manual(values = c("Unmatched" = "grey40",
+                                "PSM" = "#0072B2",
+                                "SM" = "#D55E00",
+                                "DAPSM" = "#009E73",
+                                "PSM_ECO" = "#0072B2",
+                                "SM_ECO" = "#D55E00",
+                                "DAPSM_ECO" = "#009E73"),
+                     labels = c("Unmatched",
+                                "PSM", "PSM-SUB",
+                                "SM", "SM-SUB",
+                                "DAPSM", "DAPSM-SUB")) +
+  scale_shape_manual(values = c("Unmatched" = 17,
+                                "PSM" = 16,
+                                "SM" = 16,
+                                "DAPSM" = 16,
+                                "PSM_ECO" = 1,
+                                "SM_ECO" = 1,
+                                "DAPSM_ECO" = 1),
+                     labels = c("Unmatched",
+                                "PSM", "PSM-SUB",
+                                "SM", "SM-SUB",
+                                "DAPSM", "DAPSM-SUB")) +
+  scale_y_discrete(labels = c(public_land = "Public land",
+                              drought_exposure = "Drought exposure",
+                              slope = "Slope",
+                              cos_aspect = "Cosine of aspect",
+                              elevation = "Elevation",
+                              ndvi = "NDVI",
+                              tc1 = "TC1 (Brightness)",
+                              tc2 = "TC2 (Greenness)",
+                              tc3 = "TC3 (Wetness)")) +
+  scale_x_continuous(breaks = seq(0, 0.6, by = 0.1), limits = c(0, 0.6)) +
+  labs(x = "Absolute standardized mean difference", y = NULL) +
+  theme_bw() +
+  theme(legend.position = "right", 
+        panel.grid.minor = element_blank(),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 11, color = "black"),
+        axis.text = element_text(size = 11, color = "black"),
+        axis.title = element_text(size = 13, color = "black"))
+
+ggsave("figs/love_plot.pdf", width = 8, height = 4, units = "in")
+```
 
 
 
+```{r}
+tau_df <- bind_rows(att, prepost, did) %>%
+  mutate(ci_lower = tau - 1.96 * se,
+         ci_upper = tau + 1.96 * se,
+         method = factor(method, levels = c("DiD", "PrePost", "PSM", "PSM_ECO",
+                                            "SM", "SM_ECO", "DAPSM", "DAPSM_ECO")))
+```
 
+```{r}
+ggplot(tau_df, aes(x = method, y = tau, color = method, shape = method)) +
+  geom_hline(yintercept = did$tau, linetype = "dashed", color = "grey40", linewidth = 0.6) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), width = 0.15, linewidth = 0.7) +
+  geom_point(size = 3, stroke = 1) +
+  scale_color_manual(values = c("PSM" = "#0072B2",
+                                "PSM_ECO" = "#0072B2",
+                                "SM" = "#D55E00",
+                                "SM_ECO" = "#D55E00",
+                                "DAPSM" = "#009E73",
+                                "DAPSM_ECO" = "#009E73",
+                                "PrePost" = "#B784A7",
+                                "DiD" = "#704C69")) +
+  scale_shape_manual(values = c("PSM" = 16,
+                                "PSM_ECO" = 1,
+                                "SM" = 16,
+                                "SM_ECO" = 1,
+                                "DAPSM" = 16,
+                                "DAPSM_ECO" = 1,
+                                "PrePost" = 16,
+                                "DiD" = 16)) +
+  scale_x_discrete(labels = c("PSM_ECO" = "PSM-SUB",
+                              "SM_ECO" = "SM-SUB",
+                              "DAPSM_ECO" = "DAPSM-SUB",
+                              "PrePost" = "Pre-post"),
+                   limits = rev(levels(tau_df$method))) +
+  scale_y_continuous(breaks = seq(-90, -40, by = 10), limits=c(-90,-40)) +
+  labs(x = NULL,
+       y = "Estimated wildfire effect on AGB (Mg/ha)") +
+  coord_flip() +
+  theme_bw() +
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_blank(),
+        axis.text = element_text(size = 11, color = "black"),
+        axis.title = element_text(size = 13, color = "black"))
+
+ggsave("figs/tau_plot.pdf", width = 6, height = 4, units = "in")
+```
+
+
+
+```{r}
+trends_df <- matching_df %>%
+  select(treatment, all_of(paste0("Carbon_AGB_", 2010:2014))) %>%
+  pivot_longer(cols = starts_with("Carbon_AGB_"),
+                names_to = "year",
+              names_prefix = "Carbon_AGB_",
+               values_to = "agb") %>%
+  mutate(year = as.integer(year),
+         group = if_else(treatment == 1, "Burned", "Unburned")) %>% 
+  group_by(year, group) %>%
+  summarise(mean_agb = mean(agb), .groups = "drop")
+```
+
+```{r}
+ggplot(trends_df, aes(x = year, y = mean_agb, color = group)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("Burned" = "firebrick",
+                                "Unburned" = "steelblue")) +
+  scale_x_continuous(breaks = 2010:2014) +
+  labs(x = "Year",
+       y = "Mean AGB (Mg/ha)",
+       color = NULL) +
+  scale_y_continuous(breaks = seq(132, 140, by = 2), limits = c(132, 140)) +
+  theme_bw() +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.9, 0.1),
+        legend.justification = c(1, 0),
+        legend.background = element_rect(fill = "white", color = NA),
+        panel.grid.minor = element_blank(),
+        legend.text = element_text(size = 11, color = "black"),
+        axis.text = element_text(size = 11, color = "black"),
+        axis.title = element_text(size = 13, color = "black"))
+
+ggsave("figs/did_parallel_trends.pdf", width = 6, height = 4, units = "in")
+```
+
+
+
+```{r}
+agb_balance %>%
+  arrange(desc(method)) %>%
+  mutate(method = recode(as.character(method),
+                        "burned" = "Burned",
+                        "unmatched" = "Unmatched",
+                        "PSM_ECO" = "PSM-SUB",
+                        "SM_ECO" = "SM-SUB",
+                        "DAPSM_ECO" = "DAPSM-SUB"),
+        difference = if_else(method == "Burned", NA_real_, difference),
+        mean_agb = round(mean_agb, 2),
+        difference = round(difference, 2)) %>%
+  select(method, mean_agb, difference)
+```
 
 
