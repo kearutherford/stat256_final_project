@@ -5,7 +5,10 @@ library(terra)
 library(ggplot2)
 library(maptiles)
 library(ggspatial)
+library(tidyverse)
+library(patchwork)
 ```
+
 
 
 ```{r}
@@ -63,13 +66,71 @@ fires_focal <- fires_sierra %>%
 
 
 ```{r}
+# California boundary
+california <- tigris::states(
+  cb = TRUE,
+  year = 2024
+) %>%
+  filter(STUSPS == "CA") %>%
+  st_transform(3310) %>%
+  st_make_valid()
+```
+
+```{r}
+# California locator map
+inset_map <- ggplot() +
+  geom_sf(
+    data = california,
+    fill = "grey90",
+    color = "grey50",
+    linewidth = 0.3
+  ) +
+  geom_sf(
+    data = st_union(sierra),
+    fill = "grey30",
+    color = "grey20",
+    linewidth = 0.2
+  ) +
+  coord_sf(
+    crs = st_crs(3310),
+    datum = NA
+  ) +
+  theme_void() +
+  theme(
+    panel.background = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    plot.background = element_rect(
+      fill = "white",
+      color = "grey70",
+      linewidth = 0.3
+    ),
+    plot.margin = margin(5, 5, 5, 5)
+  )
+```
+
+
+
+```{r}
+# Expand bounding box
+map_bbox <- st_bbox(sierra)
+
+map_bbox["xmin"] <- map_bbox["xmin"] - 50000
+map_bbox["xmax"] <- map_bbox["xmax"] + 50000
+map_bbox["ymin"] <- map_bbox["ymin"] - 20000
+map_bbox["ymax"] <- map_bbox["ymax"] + 20000
+
+map_extent <- st_as_sfc(map_bbox)
+
 # Download basemap
 basemap <- maptiles::get_tiles(
-  x = sierra,
+  x = map_extent,
   provider = "Esri.WorldTopoMap",
   zoom = 9,
   crop = TRUE,
-  project = TRUE
+  project = TRUE,
+  retina = FALSE
 )
 
 # Convert basemap to RGB image
@@ -94,6 +155,8 @@ bb <- terra::ext(basemap)
 
 # Create map
 study_map <- ggplot() +
+
+  # Basemap
   annotation_raster(
     basemap_img,
     xmin = bb$xmin,
@@ -101,64 +164,109 @@ study_map <- ggplot() +
     ymin = bb$ymin,
     ymax = bb$ymax
   ) +
+
+  # White overlay to soften basemap
+  annotate(
+    "rect",
+    xmin = bb$xmin,
+    xmax = bb$xmax,
+    ymin = bb$ymin,
+    ymax = bb$ymax,
+    fill = "white",
+    alpha = 0.3
+  ) +
+
+  # Excluded fires
   geom_sf(
     data = fires_excluded,
-    aes(fill = "Excluded fires"),
+    aes(fill = "Excluded past fires"),
     color = NA,
     alpha = 0.8
   ) +
+
+  # Focal fires
   geom_sf(
     data = fires_focal,
-    aes(fill = "2015 wildfires"),
+    aes(fill = "Focal fires"),
     color = NA,
     alpha = 0.9
   ) +
+
+  # Ecological subsection boundaries
   geom_sf(
     data = sierra_subsecs,
-    fill = NA,
-    color = "grey35",
-    linewidth = 0.25
+    aes(fill = "Ecological subsections"),
+    color = "black",
+    linewidth = 0.2
   ) +
+
+  # Sierra Nevada boundary
   geom_sf(
     data = st_union(sierra),
     fill = NA,
     color = "black",
     linewidth = 0.6
   ) +
+
+  # Legend
   scale_fill_manual(
     values = c(
-      "2015 wildfires" = "firebrick",
-      "Excluded fires" = "grey50"
+      "Focal fires" = "firebrick",
+      "Excluded past fires" = "grey40",
+      "Ecological subsections" = NA
     ),
-    breaks = c("2015 wildfires", "Excluded fires"),
+    breaks = c(
+      "Focal fires",
+      "Excluded past fires",
+      "Ecological subsections"
+    ),
     name = NULL
   ) +
+  
+  guides(
+    fill = guide_legend(
+      override.aes = list(
+        color = c(NA, NA, "black"),
+        linewidth = c(0, 0, 0.5),
+        alpha = 1
+      )
+    )
+  ) +
+  
+  # North arrow
   annotation_north_arrow(
     location = "bl",
     which_north = "true",
     style = north_arrow_fancy_orienteering,
-    height = grid::unit(1, "cm"),
-    width = grid::unit(1, "cm"),
-    pad_x = grid::unit(0.4, "cm"),
-    pad_y = grid::unit(1.2, "cm")
-  ) +
-  annotation_scale(
-    location = "bl",
-    width_hint = 0.25,
+    height = grid::unit(0.9, "cm"),
+    width = grid::unit(0.9, "cm"),
     pad_x = grid::unit(0.4, "cm"),
     pad_y = grid::unit(0.4, "cm")
   ) +
+  
+  # Scale bar to the right of the north arrow
+  annotation_scale(
+    location = "bl",
+    width_hint = 0.20,
+    pad_x = grid::unit(1.6, "cm"),
+    pad_y = grid::unit(0.5, "cm")
+  ) +
+
+  # Map extent
   coord_sf(
     crs = st_crs(3310),
-    xlim = c(bb$xmin, bb$xmax),
-    ylim = c(bb$ymin, bb$ymax),
-    expand = FALSE
+    xlim = c(map_bbox["xmin"], map_bbox["xmax"]),
+    ylim = c(map_bbox["ymin"], map_bbox["ymax"]),
+    expand = FALSE,
+    datum = NA
   ) +
+
   theme_void() +
   theme(
     legend.position = "inside",
-    legend.position.inside = c(0.97, 0.97),
-    legend.justification = c(1, 1),
+    legend.position.inside = c(0.03, 0.10),
+    legend.justification = c(0, 0),
+    legend.direction = "vertical",
     legend.background = element_rect(
       fill = scales::alpha("white", 0.85),
       color = NA
@@ -168,33 +276,48 @@ study_map <- ggplot() +
       size = 11,
       color = "black"
     ),
+    panel.border = element_rect(
+      color = "black",
+      fill = NA,
+      linewidth = 0.5
+    ),
     plot.margin = margin(0, 0, 0, 0)
   )
+```
 
-study_map
+
+
+```{r}
+final_map <- study_map +
+  inset_element(
+    inset_map,
+    left = 0.60,
+    bottom = 0.545,
+    right = 0.98,
+    top = 1.15,
+    align_to = "panel"
+  )
+
+final_map
 ```
 
 ```{r}
-# Save with matching aspect ratio
-map_ratio <- (bb$xmax - bb$xmin) /
-             (bb$ymax - bb$ymin)
+# Calculate aspect ratio of map panel
+map_ratio <- as.numeric(
+  (map_bbox["xmax"] - map_bbox["xmin"]) /
+  (map_bbox["ymax"] - map_bbox["ymin"])
+)
 
+# Save final map with California inset
 ggsave(
-  "figs/map.pdf",
-  plot = study_map,
+  "figs/map.png",
+  plot = final_map,
   width = 6,
   height = 6 / map_ratio,
   units = "in",
-  dpi = 300
+  dpi = 600,
+  bg = "white"
 )
 ```
-
-
-
-
-
-
-
-
 
 
