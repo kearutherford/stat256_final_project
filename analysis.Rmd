@@ -9,7 +9,17 @@ library(cobalt)
 ```{r}
 set.seed(22)
 
-matching_df <- readRDS("data/prepped_df.rds")
+matching_df <- readRDS("data/prepped_df.rds") %>%
+  mutate(carbon_pre = agb_pre*0.48,
+         carbon_post = agb_post*0.48,
+         carbon_2010 = Carbon_AGB_2010*0.48,
+         carbon_2011 = Carbon_AGB_2011*0.48,
+         carbon_2012 = Carbon_AGB_2012*0.48,
+         carbon_2013 = Carbon_AGB_2013*0.48,
+         carbon_2014 = Carbon_AGB_2014*0.48,
+         carbon_2015 = Carbon_AGB_2015*0.48) %>%
+  select(-c(agb_pre, agb_post, starts_with("Carbon_AGB")))
+  
 head(matching_df)
 ```
 
@@ -98,18 +108,18 @@ matched_df <- map_dfr(
 ```{r}
 matched_pairs <- matched_df %>%
   group_by(method, subclass) %>%
-  summarise(agb_burned = agb_post[treatment == 1],
-            agb_control = agb_post[treatment == 0],
+  summarise(carb_burned = carbon_post[treatment == 1],
+            carb_control = carbon_post[treatment == 0],
             .groups = "drop") %>%
-  mutate(agb_diff = agb_burned - agb_control)
+  mutate(carb_diff = carb_burned - carb_control)
 ```
 
 ```{r}
 att <- matched_pairs %>%
   group_by(method) %>%
   summarise(n_pairs = n(),
-            tau = mean(agb_diff),
-            se = sd(agb_diff)/sqrt(n_pairs),
+            tau = mean(carb_diff),
+            se = sd(carb_diff)/sqrt(n_pairs),
             .groups = "drop")
 
 att
@@ -118,7 +128,7 @@ att
 ```{r}
 prepost <- matching_df %>%
   filter(treatment == 1) %>%
-  mutate(change = agb_post - agb_pre) %>%
+  mutate(change = carbon_post - carbon_pre) %>%
   summarise(n_treated = n(),
             tau = mean(change),
             se = sd(change)/sqrt(n_treated),
@@ -130,7 +140,7 @@ prepost
 
 ```{r}
 did <- matching_df %>%
-  mutate(change = agb_post - agb_pre) %>%
+  mutate(change = carbon_post - carbon_pre) %>%
   summarise(n_treated = sum(treatment == 1),
             n_control = sum(treatment == 0),
             tau = mean(change[treatment == 1]) - mean(change[treatment == 0]),
@@ -263,15 +273,15 @@ ggplot(balance_plot_df, aes(x = ASMD, y = covariate, color = method, shape = met
                                 "PSM", "PSM-SUB",
                                 "SM", "SM-SUB",
                                 "DAPSM", "DAPSM-SUB")) +
-  scale_y_discrete(labels = c(public_land = "Public land",
+  scale_y_discrete(labels = c(public_land = "Land ownership",
                               drought_exposure = "Drought exposure",
                               slope = "Slope",
                               cos_aspect = "Cosine of aspect",
                               elevation = "Elevation",
                               ndvi = "NDVI",
-                              tc1 = "TC1 (Brightness)",
-                              tc2 = "TC2 (Greenness)",
-                              tc3 = "TC3 (Wetness)")) +
+                              tc1 = "TC Brightness",
+                              tc2 = "TC Greenness",
+                              tc3 = "TC Wetness")) +
   scale_x_continuous(breaks = seq(0, 0.6, by = 0.1), limits = c(0, 0.6)) +
   labs(x = "Absolute standardized mean difference", y = NULL) +
   theme_bw() +
@@ -321,9 +331,9 @@ ggplot(tau_df, aes(x = method, y = tau, color = method, shape = method)) +
                               "DAPSM_ECO" = "DAPSM-SUB",
                               "PrePost" = "Pre-post"),
                    limits = rev(levels(tau_df$method))) +
-  scale_y_continuous(breaks = seq(-90, -40, by = 10), limits=c(-90,-40)) +
+  scale_y_continuous(breaks = seq(-40, -20, by = 5), limits=c(-42,-20)) +
   labs(x = NULL,
-       y = "Estimated wildfire effect on AGB (Mg/ha)") +
+       y = "Estimated wildfire effect on aboveground carbon (MgC/ha)") +
   coord_flip() +
   theme_bw() +
   theme(legend.position = "none",
@@ -339,10 +349,10 @@ ggsave("figs/tau_plot.pdf", width = 6, height = 4, units = "in")
 
 ```{r}
 trends_df <- matching_df %>%
-  select(treatment, all_of(paste0("Carbon_AGB_", 2010:2014))) %>%
-  pivot_longer(cols = starts_with("Carbon_AGB_"),
-                names_to = "year",
-              names_prefix = "Carbon_AGB_",
+  select(treatment, all_of(paste0("carbon_20", 10:14))) %>%
+  pivot_longer(cols = starts_with("carbon_20"),
+               names_to = "year",
+               names_prefix = "carbon_",
                values_to = "agb") %>%
   mutate(year = as.integer(year),
          group = if_else(treatment == 1, "Burned", "Unburned")) %>% 
@@ -358,9 +368,9 @@ ggplot(trends_df, aes(x = year, y = mean_agb, color = group)) +
                                 "Unburned" = "steelblue")) +
   scale_x_continuous(breaks = 2010:2014) +
   labs(x = "Year",
-       y = "Mean AGB (Mg/ha)",
+       y = "Mean aboveground carbon (MgC/ha)",
        color = NULL) +
-  scale_y_continuous(breaks = seq(132, 140, by = 2), limits = c(132, 140)) +
+  scale_y_continuous(breaks = seq(62, 68, by = 2), limits = c(62, 68)) +
   theme_bw() +
   theme(legend.position = "inside",
         legend.position.inside = c(0.9, 0.1),
@@ -376,19 +386,35 @@ ggsave("figs/did_parallel_trends.pdf", width = 6, height = 4, units = "in")
 
 
 
+
 ```{r}
-agb_balance %>%
-  arrange(desc(method)) %>%
-  mutate(method = recode(as.character(method),
-                        "burned" = "Burned",
-                        "unmatched" = "Unmatched",
-                        "PSM_ECO" = "PSM-SUB",
-                        "SM_ECO" = "SM-SUB",
-                        "DAPSM_ECO" = "DAPSM-SUB"),
-        difference = if_else(method == "Burned", NA_real_, difference),
-        mean_agb = round(mean_agb, 2),
-        difference = round(difference, 2)) %>%
-  select(method, mean_agb, difference)
+matching_df %>%
+  group_by(treatment) %>%
+  summarise(
+    mean = mean(carbon_2014, na.rm = TRUE),
+    sd = sd(carbon_2014, na.rm = TRUE),
+    min = min(carbon_2014, na.rm = TRUE),
+    p25 = quantile(carbon_2014, 0.25, na.rm = TRUE),
+    median = median(carbon_2014, na.rm = TRUE),
+    p75 = quantile(carbon_2014, 0.75, na.rm = TRUE),
+    p95 = quantile(carbon_2014, 0.95, na.rm = TRUE),
+    max = max(carbon_2014, na.rm = TRUE)
+  )
+
+
 ```
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
