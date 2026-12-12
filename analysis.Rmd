@@ -48,10 +48,6 @@ ps_dist <- abs(outer(treated$ps, control$ps, "-"))
 # spatial matching 
 euclid_dist <- sqrt(outer(treated$x, control$x, "-")^2 + outer(treated$y, control$y, "-")^2)
 spatial_dist <- (euclid_dist - min(euclid_dist))/(max(euclid_dist) - min(euclid_dist))
-
-# distance-adjusted propensity score matching
-w <- 0.5
-daps_dist <- w*ps_dist + (1 - w)*spatial_dist
 ```
 
 ```{r}
@@ -59,7 +55,6 @@ ids <- list(as.character(treated$cell), as.character(control$cell))
 
 dimnames(ps_dist) <- ids
 dimnames(spatial_dist) <- ids
-dimnames(daps_dist) <- ids
 ```
 
 ```{r}
@@ -76,6 +71,75 @@ run_matching <- function(distance, exact = NULL) {
           exact = exact)
   
 }
+```
+
+```{r}
+w_values <- seq(0, 1, by = 0.1)
+
+w_balance <- map_dfr(w_values, function(w) {
+
+  daps_dist <- w*ps_dist + (1 - w)*spatial_dist
+
+  matched <- run_matching(daps_dist)
+
+  bal.tab(matched,
+          binary = "std",
+          s.d.denom = "treated")$Balance %>%
+    rownames_to_column("covariate") %>%
+    filter(Type != "Distance") %>%
+    transmute(w = w,
+              covariate = covariate,
+              asmd = abs(Diff.Adj))
+
+})
+```
+
+```{r}
+ggplot(w_balance, aes(x = w, y = asmd, color = covariate)) +
+  geom_hline(yintercept = 0.2, linetype = "dashed") +
+  geom_line() +
+  geom_point(size = 1.5) +
+  scale_x_continuous(breaks = seq(0, 1, by = 0.1)) +
+  scale_color_manual(
+    breaks = c("public_land", "drought_exposure",
+               "slope", "cos_aspect", "elevation",
+               "ndvi", "tc1", "tc2", "tc3"),
+    labels = c(public_land = "Land ownership",
+               drought_exposure = "Drought exposure",
+               slope = "Slope",
+               cos_aspect = "Cosine of aspect",
+               elevation = "Elevation",
+               ndvi = "NDVI",
+               tc1 = "TC Brightness",
+               tc2 = "TC Greenness",
+               tc3 = "TC Wetness"),
+    values = c(public_land = "#984EA3",
+               drought_exposure = "#A67C52",
+               slope = "#08519C",
+               cos_aspect = "#3182BD",
+               elevation = "#6BAED6",
+               ndvi = "#005A32",
+               tc1 = "#238B45",
+               tc2 = "#41AB5D",
+               tc3 = "#74C476")
+  ) +
+  labs(x = "DAPSM weight",
+       y = "Absolute standardized mean difference",
+       color = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 11, color = "black"),
+        axis.text = element_text(size = 11, color = "black"),
+        axis.title = element_text(size = 13, color = "black"))
+
+ggsave("figs/weight_plot.pdf", width = 8, height = 4, units = "in")
+```
+
+```{r}
+# distance-adjusted propensity score matching
+w <- 0.5
+daps_dist <- w*ps_dist + (1 - w)*spatial_dist
 ```
 
 ```{r}
