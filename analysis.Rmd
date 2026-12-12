@@ -266,10 +266,13 @@ ggplot(ps_ridge_df, aes(x = ps, y = method, fill = method, color = method)) +
   labs(x = "Estimated propensity score",
        y = NULL) +
   scale_y_discrete(labels = c("burned" = "Burned",
-                              "unmatched" = "Unmatched",
-                              "PSM_ECO" = "PSM-SUB",
-                              "SM_ECO" = "SM-SUB",
-                              "DAPSM_ECO" = "DAPSM-SUB"),
+                              "unmatched" = "Unburned (all)",
+                              "PSM" = "Unburned (PSM)",
+                              "PSM_ECO" = "Unburned (PSM-SUB)",
+                              "SM" = "Unburned (SM)",
+                              "SM_ECO" = "Unburned (SM-SUB)",
+                              "DAPSM" = "Unburned (DAPSM)",
+                              "DAPSM_ECO" = "Unburned (DAPSM-SUB)"),
                    expand = expansion(add = c(0.2, 1.2))) +
   scale_x_continuous(breaks = seq(0, 0.8, by = 0.1)) +
   theme_ridges() +
@@ -322,10 +325,13 @@ ggplot(balance_plot_df, aes(x = ASMD, y = covariate, color = method, shape = met
                                 "PSM_ECO" = "#0072B2",
                                 "SM_ECO" = "#D55E00",
                                 "DAPSM_ECO" = "#009E73"),
-                     labels = c("Unmatched",
-                                "PSM", "PSM-SUB",
-                                "SM", "SM-SUB",
-                                "DAPSM", "DAPSM-SUB")) +
+                      labels = c("Unmatched" = "Before matching",
+                                 "PSM" = "PSM",
+                                 "PSM_ECO" = "PSM-SUB",
+                                 "SM" = "SM",
+                                 "SM_ECO" = "SM-SUB",
+                                 "DAPSM" = "DAPSM",
+                                 "DAPSM_ECO" = "DAPSM-SUB")) +
   scale_shape_manual(values = c("Unmatched" = 17,
                                 "PSM" = 16,
                                 "SM" = 16,
@@ -333,10 +339,13 @@ ggplot(balance_plot_df, aes(x = ASMD, y = covariate, color = method, shape = met
                                 "PSM_ECO" = 1,
                                 "SM_ECO" = 1,
                                 "DAPSM_ECO" = 1),
-                     labels = c("Unmatched",
-                                "PSM", "PSM-SUB",
-                                "SM", "SM-SUB",
-                                "DAPSM", "DAPSM-SUB")) +
+                      labels = c("Unmatched" = "Before matching",
+                                 "PSM" = "PSM",
+                                 "PSM_ECO" = "PSM-SUB",
+                                 "SM" = "SM",
+                                 "SM_ECO" = "SM-SUB",
+                                 "DAPSM" = "DAPSM",
+                                 "DAPSM_ECO" = "DAPSM-SUB")) +
   scale_y_discrete(labels = c(public_land = "Land ownership",
                               drought_exposure = "Drought exposure",
                               slope = "Slope",
@@ -397,7 +406,7 @@ ggplot(tau_df, aes(x = method, y = tau, color = method, shape = method)) +
                    limits = rev(levels(tau_df$method))) +
   scale_y_continuous(breaks = seq(-40, -20, by = 5), limits=c(-42,-20)) +
   labs(x = NULL,
-       y = "Estimated wildfire effect on aboveground carbon (MgC/ha)") +
+       y = "Estimated wildfire effect (MgC/ha)") +
   coord_flip() +
   theme_bw() +
   theme(legend.position = "none",
@@ -432,7 +441,7 @@ ggplot(trends_df, aes(x = year, y = mean_agb, color = group)) +
                                 "Unburned" = "steelblue")) +
   scale_x_continuous(breaks = 2010:2014) +
   labs(x = "Year",
-       y = "Mean aboveground carbon (MgC/ha)",
+       y = "Mean aboveground live carbon stocks (MgC/ha)",
        color = NULL) +
   scale_y_continuous(breaks = seq(62, 68, by = 2), limits = c(62, 68)) +
   theme_bw() +
@@ -447,38 +456,5 @@ ggplot(trends_df, aes(x = year, y = mean_agb, color = group)) +
 
 ggsave("figs/did_parallel_trends.pdf", width = 6, height = 4, units = "in")
 ```
-
-
-
-
-```{r}
-matching_df %>%
-  group_by(treatment) %>%
-  summarise(
-    mean = mean(carbon_2014, na.rm = TRUE),
-    sd = sd(carbon_2014, na.rm = TRUE),
-    min = min(carbon_2014, na.rm = TRUE),
-    p25 = quantile(carbon_2014, 0.25, na.rm = TRUE),
-    median = median(carbon_2014, na.rm = TRUE),
-    p75 = quantile(carbon_2014, 0.75, na.rm = TRUE),
-    p95 = quantile(carbon_2014, 0.95, na.rm = TRUE),
-    max = max(carbon_2014, na.rm = TRUE)
-  )
-
-
-```
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
