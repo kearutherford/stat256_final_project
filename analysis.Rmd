@@ -73,6 +73,8 @@ run_matching <- function(distance, exact = NULL) {
 }
 ```
 
+
+
 ```{r}
 w_values <- seq(0, 1, by = 0.1)
 
@@ -135,6 +137,8 @@ ggplot(w_balance, aes(x = w, y = asmd, color = covariate)) +
 
 ggsave("figs/weight_plot.pdf", width = 8, height = 4, units = "in")
 ```
+
+
 
 ```{r}
 # distance-adjusted propensity score matching
